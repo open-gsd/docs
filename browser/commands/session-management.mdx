@@ -74,7 +74,7 @@ gsd-browser daemon health --json
 
 ## Session State Commands
 
-Use `--session <name>` on any command to target a named parallel browser instance. Named sessions share no cookies, storage, or page state with each other. The following commands let you persist and restore an entire browser context (cookies, localStorage, sessionStorage) across runs.
+Use `--session <name>` on any command to target a named daemon. When two daemons attach to the same browser-level CDP endpoint, they share that browser's cookies and local storage. See [Attach sessions to separate browser profiles](/browser/concepts/sessions#attach-sessions-to-separate-browser-profiles). The following commands let you persist and restore cookies, localStorage, and sessionStorage across runs.
 
 ### `gsd-browser save-state`
 

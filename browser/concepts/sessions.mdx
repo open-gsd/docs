@@ -1,10 +1,10 @@
 ---
 title: "GSD Browser Sessions: Isolated Browser Contexts"
 sidebarTitle: "Sessions"
-description: "Named sessions isolate cookies, storage, and cache per workflow. Run parallel agents, persist auth state, and scope the action cache and vault per session."
+description: "Run workflows with named daemons, keep separate browser profiles, and scope the action cache and vault per session."
 ---
 
-A session in GSD Browser is an isolated browser context with its own cookies, local storage, service worker cache, and browser identity. When you target a named session, GSD Browser spins up a separate daemon instance and browser profile dedicated to that name. Sessions enable parallel agent tasks, clean separation between test scenarios, and persistent authentication states that survive across multiple runs.
+A named session in GSD Browser routes commands to a dedicated daemon. When GSD Browser launches Chrome for a session, that session has its own browser profile. When you attach to an existing browser over CDP, the attached browser supplies the profile.
 
 ## The default session
 
@@ -26,7 +26,22 @@ gsd-browser --session dashboard navigate https://myapp.com/dashboard
 gsd-browser --session dashboard snapshot
 ```
 
-Both sessions run independently — different Chrome windows, different cookies, zero cross-contamination.
+When GSD Browser launches both browsers, each session has its own window and cookies.
+
+### Attach sessions to separate browser profiles
+
+If two named sessions attach to the same browser-level CDP endpoint, they share that browser's cookies and local storage. For separate sign-ins or independent tests, start each session with a different endpoint backed by its own Chrome profile.
+
+Load the two endpoints from your secret store, then pass each to its daemon on the first command:
+
+```bash
+GSD_BROWSER_BROWSER_CDP_URL="$CHECKOUT_CDP_URL" gsd-browser --session checkout navigate https://example.com
+GSD_BROWSER_BROWSER_CDP_URL="$DASHBOARD_CDP_URL" gsd-browser --session dashboard navigate https://example.com
+```
+
+Set the endpoint before the daemon starts. Use a fresh session name to select a different browser while the first daemon is running. Stopping an attached daemon sends a close request to that browser, which can interrupt other clients using it.
+
+For hosted Chrome, provision a [separate virtual browser profile](https://cloudbrowser.tv/virtual-browser#virtual-browser-profile) for each workflow and use its complete browser-level endpoint. An encrypted `wss://` endpoint requires a GSD Browser build with TLS support. The v0.2.2 macOS release binary reports `TLS support not compiled in`; use a build with TLS enabled for hosted endpoints.
 
 ## Daemon management per session
 
@@ -92,8 +107,8 @@ Named sessions are more than just browser profiles. Several GSD Browser subsyste
 
 | Subsystem | Scoped per session? |
 |---|---|
-| Cookies & local storage | ✅ Yes |
-| Service worker & cache | ✅ Yes |
+| Cookies & local storage | Yes for separate browser profiles. Sessions on the same CDP browser share these. |
+| Service worker & cache | Scoped to the browser profile. |
 | Action cache (self-healing intent mappings) | ✅ Yes |
 | Credential vault entries | ✅ Yes |
 | Recording bundles & annotations | ✅ Yes |
