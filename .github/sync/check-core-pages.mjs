@@ -90,7 +90,7 @@ function inspect(tree, marker, inserted, report) {
 function checkPage(page) {
   if (page.length > MAX_PAGE) return [[1, `page is over ${MAX_PAGE} characters`]];
   const lineAt = (i) => page.slice(0, i).split('\n').length;
-  // Readers split lines differently at these.
+  // A parser replaces NUL, and readers split lines differently at the others.
   const odd = /[\0\r\u2028\u2029]/.exec(page);
   if (odd) return [[lineAt(odd.index), 'NUL, carriage return or line separator']];
 
@@ -113,7 +113,11 @@ function checkPage(page) {
   if (!keys.has('title')) problems.push([1, 'frontmatter has no title']);
 
   const offset = lineAt(head[0].length) - 1;
-  const lines = page.slice(head[0].length).split('\n');
+  const body = page.slice(head[0].length);
+  const mdx = /<\/?MDX/.exec(body);
+  if (mdx) problems.push([lineAt(head[0].length + mdx.index), 'the site edits a page holding "<MDX" in a second way']);
+
+  const lines = body.split('\n');
   const headings = lines.map((line) => HEADING_WITH_ID.exec(line));
   const plain = lines.map((line, i) => (headings[i] ? `${headings[i][1]} ${headings[i][2]}` : line)).join('\n');
 
@@ -131,38 +135,30 @@ function checkPage(page) {
   const tree = read(plain, plainLine);
   if (!tree) return problems;
 
-  const first = tree.children[0];
-  const marker = first?.type === 'mdxFlowExpression' && MARKER.test(first.value) ? first : null;
-  if (!marker) problems.push([offset + 1, 'no marker right after the frontmatter']);
-
+  const markerOf = ({ children: [first] }) => (first?.type === 'mdxFlowExpression' && MARKER.test(first.value) ? first : null);
+  if (!markerOf(tree)) problems.push([offset + 1, 'no marker right after the frontmatter']);
   const topHeadings = new Set(tree.children
     .filter((node) => node.type === 'heading' && node.position.start.column === 1)
     .map((node) => node.position.start.line));
-  const code = [];
-  walk(tree, (node) => {
-    if (node.type === 'code') code.push(node.position);
-  });
 
+  // The heading form: the page as the site rewrites it when it takes every top-level heading for one.
   const tagged = [];
   const origin = [];
-  const inserted = new Set();
+  const inserted = new Map();
+  const others = [];
   lines.forEach((line, i) => {
     const heading = headings[i];
-    const siteText = siteHeading(line);
     let out = [line];
-    if (siteText !== null && heading && topHeadings.has(i + 1)) {
+    if (heading && topHeadings.has(i + 1)) {
       const [, marks, text, id] = heading;
       // The site may read these differently from the parser used here.
       if (/\{\s*#/.test(text) || text.includes('{/*')) problems.push([plainLine(i + 1), 'heading text holds "{#" or "{/*"']);
       if (id.startsWith('__')) problems.push([plainLine(i + 1), 'heading id starts with "__"']);
-      inserted.add(tagged.length + 1);
+      inserted.set(tagged.length + 1, `h${marks.length}`);
       out = [`<h${marks.length} id="${id}">`, text.trim(), `</h${marks.length}>`];
-    } else if (siteText !== null) {
-      // A rewrite inside a fence stays inside it, unless the text can close the fence.
-      const fenced = code.some(({ start, end }) => start.line <= i + 1 && i + 1 <= end.line);
-      if (!fenced || /^(```|~~~)/.test(siteText)) {
-        problems.push([plainLine(i + 1), 'the site would rewrite this line as a heading']);
-      }
+    } else {
+      const text = siteHeading(line);
+      if (text !== null) others.push([tagged.length + 1, text]);
     }
     for (const part of out) {
       tagged.push(part);
@@ -170,15 +166,28 @@ function checkPage(page) {
     }
   });
 
-  const before = problems.length;
-  inspect(tree, marker, new Set(), (line, what) => problems.push([plainLine(line), what]));
-  if (problems.length === before && inserted.size > 0) {
-    const taggedLine = (line) => origin[line - 1] ?? origin.at(-1);
-    const form = read(tagged.join('\n'), taggedLine);
-    if (form) {
-      const again = form.children[0]?.type === 'mdxFlowExpression' ? form.children[0] : null;
-      inspect(form, again, inserted, (line, what) => problems.push([taggedLine(line), `in the heading form: ${what}`]));
-    }
+  inspect(tree, markerOf(tree), new Map(), (line, what) => problems.push([plainLine(line), what]));
+  if (problems.length > 0) return problems;
+
+  const taggedLine = (line) => origin[line - 1] ?? origin.at(-1);
+  const form = read(tagged.join('\n'), taggedLine);
+  if (!form) return problems;
+  inspect(form, markerOf(form), inserted, (line, what) => problems.push([taggedLine(line), `in the heading form: ${what}`]));
+
+  // With the two checks below, a page reads as its heading form, or does not build, whichever lines the site rewrites.
+  for (const [line, name] of inserted) {
+    const whole = form.children.some((node) => node.type === 'mdxJsxFlowElement' && node.name === name
+      && node.position.start.line === line && node.position.end.line === line + 2);
+    if (!whole) problems.push([taggedLine(line), 'the heading form does not keep this heading by itself']);
+  }
+  const code = [];
+  walk(form, (node) => {
+    if (node.type === 'code') code.push(node.position);
+  });
+  for (const [line, text] of others) {
+    // A rewrite inside a code block stays inside it, unless the text can close a fence.
+    const fenced = code.some(({ start, end }) => start.line <= line && line <= end.line);
+    if (!fenced || /^(```|~~~)/.test(text)) problems.push([taggedLine(line), 'the site would rewrite this line as a heading']);
   }
   return problems;
 }
@@ -224,6 +233,15 @@ const BAD = [
   ['x `\n##\u3000{alert(1)} {#a}\n`', 'the site would rewrite'],
   ['x `\n ## y \\{#a}\n`', 'the site would rewrite'],
   ['```\n## ``` {#x}\n```', 'the site would rewrite'],
+  // Read as the site rewrites them, these open and close fences elsewhere than in the plain form.
+  ['## ``` {#a}\n\\{/*\n```\n*/}\n</h2>\n\nx `\n##\u00a0<script></script> {#b}\n`', 'the heading form does not keep'],
+  ['## ``` {#a}\n\\{/*\n```\n*/}\n</h2>\n\nx `\n##\u00a0{alert(1)} {#b}\n`', 'the heading form does not keep'],
+  ['## ~~~ {#a}\n\\{/*\n~~~\n*/}\n</h2>\n\nx `\n ## {alert(1)} \\{#b}\n`', 'the heading form does not keep'],
+  ['## ``` {#a}\n\u00a0```\n```\n</h2>\n\nx `\n##\u00a0<script></script> {#b}\n`', 'the heading form does not keep'],
+  ['## ``` {#a}\n\u00a0```\n```\n</h2>\n\nx `\n##\u00a0{alert(1)} {#b}\n`', 'the heading form does not keep'],
+  ['\\<MDX>\n\nt \\`<a title="\\` {alert(1)} \\`">u</a>\\`', 'the site edits'],
+  ['\\<MDX>\n\nt \\`<a title="\\` <img src="x" onerror="alert(1)" /> \\`">u</a>\\`', 'the site edits'],
+  ['<a title="<MDX>"></a>\n\nt \\`<a title="\\` {alert(1)} \\`">u</a>\\`', 'the site edits'],
 ].map(([added, reason]) => [`${GOOD}\n${added}\n`, reason]);
 BAD.push([GOOD.replace('title: "T"', 'title: "T"\nicon: "x"'), 'frontmatter']);
 

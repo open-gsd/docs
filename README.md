@@ -44,11 +44,11 @@ View your local preview at `http://localhost:3000`.
 
 Do not edit the pages under `core/` here. They are built from [`docs/` in open-gsd/gsd-core](https://github.com/open-gsd/gsd-core/tree/next/docs), and the next run overwrites a change made here. Edit the page there; it reaches this site with the next GSD Core release.
 
-Two pages are the exception: `core/introduction.mdx` and `core/quickstart.mdx` are written by hand in this repository. Do not add other pages under `core/`, and leave the "Generated from" comment in the generated ones: the check refuses a page without it, and the sync stops until that is repaired.
+Two pages are the exception: `core/introduction.mdx` and `core/quickstart.mdx` are written by hand in this repository. Do not add other pages under `core/`, and leave the "Generated from" comment in the generated ones: the export refuses a page without it, and the sync stops until that is repaired.
 
 The workflow [Sync GSD Core docs](.github/workflows/sync-gsd-core-docs.yml) runs every day. It exports the docs of the latest release (the `main` branch of gsd-core), checks every page, and commits the result to `main`. It writes the generated pages, `core/navigation.json` (the menu of the GSD Core tab) and `core/redirects.json` (old addresses), and nothing else. To run it at once, open **Actions**, choose **Sync GSD Core docs** and click **Run workflow**.
 
-If a run fails, the site keeps its current pages. The log names the page and the line. GitHub pauses scheduled workflows in a repository that has had no commit for 60 days; it can be switched on again in the same place.
+If a run fails, the site keeps its current pages. The log names the page that was refused. GitHub pauses scheduled workflows in a repository that has had no commit for 60 days; it can be switched on again in the same place.
 
 ## Publishing changes
 
