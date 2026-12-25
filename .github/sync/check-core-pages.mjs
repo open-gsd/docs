@@ -114,8 +114,8 @@ function checkPage(page) {
 
   const offset = lineAt(head[0].length) - 1;
   const body = page.slice(head[0].length);
-  const mdx = /<\/?MDX/.exec(body);
-  if (mdx) problems.push([lineAt(head[0].length + mdx.index), 'the site edits a page holding "<MDX" in a second way']);
+  const mdx = /<\/?MDX/.exec(page);
+  if (mdx) problems.push([lineAt(mdx.index),'the site edits a page holding "<MDX" in a second way']);
 
   const lines = body.split('\n');
   const headings = lines.map((line) => HEADING_WITH_ID.exec(line));
@@ -186,7 +186,7 @@ function checkPage(page) {
   });
   for (const [line, text] of others) {
     // A rewrite inside a code block stays inside it, unless the text can close a fence.
-    const fenced = code.some(({ start, end }) => start.line <= line && line <= end.line);
+    const fenced = code.some(({ start, end }) => start.line <= line && (line < end.line || (line === end.line && end.column > 1)));
     if (!fenced || /^(```|~~~)/.test(text)) problems.push([taggedLine(line), 'the site would rewrite this line as a heading']);
   }
   return problems;
@@ -244,6 +244,7 @@ const BAD = [
   ['<a title="<MDX>"></a>\n\nt \\`<a title="\\` {alert(1)} \\`">u</a>\\`', 'the site edits'],
 ].map(([added, reason]) => [`${GOOD}\n${added}\n`, reason]);
 BAD.push([GOOD.replace('title: "T"', 'title: "T"\nicon: "x"'), 'frontmatter']);
+BAD.push([GOOD.replace('"D"', '"<MDX>"'), 'the site edits']);
 
 /** A checker that lets a known bad page pass, or refuses the good one, must not be trusted. */
 function selfTest() {
