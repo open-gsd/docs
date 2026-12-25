@@ -31,3 +31,5 @@
 
 {/* Define what should and shouldn't be documented */}
 {/* Example: Don't document internal admin features */}
+
+- Never edit generated pages under `core/`: every page there with a "Generated from" comment comes from `docs/` in open-gsd/gsd-core, and the daily sync overwrites it. Only `core/introduction.mdx` and `core/quickstart.mdx` are edited here.
