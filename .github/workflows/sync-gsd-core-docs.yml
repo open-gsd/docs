@@ -1,0 +1,221 @@
+name: Sync GSD Core docs
+
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: sync-gsd-core-docs
+  cancel-in-progress: false
+
+jobs:
+  export:
+    if: github.repository == 'open-gsd/docs'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.commits.outputs.release }}
+      changed: ${{ steps.patch.outputs.changed }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          # A manual start from another branch must not push that branch to main.
+          ref: main
+          path: site
+          persist-credentials: false
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: open-gsd/gsd-core
+          ref: main
+          path: release
+          persist-credentials: false
+
+      - id: commits
+        run: |
+          set -euo pipefail
+          release=$(git -C release rev-parse HEAD)
+          exporter=next
+          if [ -f release/scripts/export-docs-site.cjs ]; then exporter=release; fi
+          {
+            echo "release=$release"
+            echo "exporter=$exporter"
+          } >> "$GITHUB_OUTPUT"
+
+      - if: steps.commits.outputs.exporter == 'next'
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: open-gsd/gsd-core
+          ref: next
+          path: next
+          persist-credentials: false
+
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # A generated page edited by hand would make the exporter refuse; remove them all, it writes them again.
+      - name: Remove the generated pages
+        run: |
+          set -euo pipefail
+          cd site
+          { git grep -lzF -e 'in open-gsd/gsd-core. Edit it there. */}' -- 'core/*.mdx' || [ "$?" = 1 ]; } |
+            xargs -0 -r git --literal-pathspecs rm -q --
+
+      - name: Export
+        env:
+          EXPORTER: ${{ steps.commits.outputs.exporter }}
+        run: |
+          set -euo pipefail
+          flags=()
+          # Docs released before the exporter's link check carry some broken links.
+          if [ "$EXPORTER" = next ]; then flags+=(--allow-broken-links); fi
+          docs="$PWD/release/docs"
+          site="$PWD/site"
+          cd "$EXPORTER"
+          npm ci --ignore-scripts
+          node scripts/export-docs-site.cjs --docs "$docs" --out "$site" ${flags[@]+"${flags[@]}"}
+
+      - id: patch
+        run: |
+          set -euo pipefail
+          git -C site add -A core
+          if git -C site diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git -C site diff --cached --binary --no-renames > "$RUNNER_TEMP/core.patch"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.patch.outputs.changed == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: core-patch
+          path: ${{ runner.temp }}/core.patch
+          if-no-files-found: error
+          retention-days: 7
+
+  check:
+    needs: export
+    if: needs.export.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      base: ${{ steps.inputs.outputs.base }}
+      patch: ${{ steps.inputs.outputs.patch }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: main
+          path: site
+          persist-credentials: false
+
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: core-patch
+          path: ${{ runner.temp }}/patch
+
+      # What publish must find again, recorded before any package is installed.
+      - id: inputs
+        run: |
+          set -euo pipefail
+          base=$(git -C site rev-parse HEAD)
+          patch=$(sha256sum "$RUNNER_TEMP/patch/core.patch" | cut -d ' ' -f 1)
+          {
+            echo "base=$base"
+            echo "patch=$patch"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check the pages
+        env:
+          BASE: ${{ steps.inputs.outputs.base }}
+        run: |
+          set -euo pipefail
+          # The checker is taken from the base commit, so the patch cannot replace it.
+          cp -R site/.github/sync "$RUNNER_TEMP/checker"
+          npm ci --ignore-scripts --prefix "$RUNNER_TEMP/checker"
+          git -C site apply --index --whitespace=nowarn "$RUNNER_TEMP/patch/core.patch"
+          node "$RUNNER_TEMP/checker/check-core-pages.mjs" site "$BASE"
+
+  publish:
+    needs: [export, check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: main
+          path: site
+          persist-credentials: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: core-patch
+          path: ${{ runner.temp }}/patch
+
+      - name: Commit
+        env:
+          BASE: ${{ needs.check.outputs.base }}
+          PATCH: ${{ needs.check.outputs.patch }}
+          RELEASE: ${{ needs.export.outputs.release }}
+        run: |
+          set -euo pipefail
+          cd site
+          if [[ ! "$RELEASE" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'refused: the release commit id is not 40 hex digits'
+            exit 1
+          fi
+          head=$(git rev-parse HEAD)
+          if [ "$head" != "$BASE" ]; then
+            echo "refused: main is at $head, but the pages were checked on $BASE; the next run repeats the sync"
+            exit 1
+          fi
+          if ! printf '%s  %s\n' "$PATCH" "$RUNNER_TEMP/patch/core.patch" | sha256sum -c - >/dev/null; then
+            echo 'refused: the patch is not the one that was checked'
+            exit 1
+          fi
+          git apply --index --whitespace=nowarn "$RUNNER_TEMP/patch/core.patch"
+          git diff --cached --raw -z --no-renames > "$RUNNER_TEMP/changes"
+          refused=0
+          while IFS= read -r -d '' meta && IFS= read -r -d '' file; do
+            read -r _ mode _ _ status <<< "$meta"
+            case "$file" in
+              core/introduction.mdx | core/quickstart.mdx) printf 'refused: hand-written page %q\n' "$file"; refused=1 ;;
+              core/*) ;;
+              *) printf 'refused: outside core/ %q\n' "$file"; refused=1 ;;
+            esac
+            if [ "$status" != D ] && [ "$mode" != 100644 ]; then
+              printf 'refused: mode %s %q\n' "$mode" "$file"
+              refused=1
+            fi
+          done < "$RUNNER_TEMP/changes"
+          [ "$refused" = 0 ]
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "docs(core): sync from gsd-core ${RELEASE:0:7}"
+
+      - name: Push
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git -C site push origin HEAD:main
