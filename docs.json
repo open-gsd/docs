@@ -18,58 +18,12 @@
       "href": "https://github.com/open-gsd"
     }
   },
+  "redirects": { "$ref": "./core/redirects.json" },
   "navigation": {
     "tabs": [
       {
         "tab": "GSD Core",
-        "groups": [
-          {
-            "group": "Get Started",
-            "pages": [
-              "core/introduction",
-              "core/installation",
-              "core/quickstart"
-            ]
-          },
-          {
-            "group": "Core Concepts",
-            "pages": [
-              "core/concepts/workflow",
-              "core/concepts/planning-artifacts",
-              "core/concepts/agents",
-              "core/concepts/context-management"
-            ]
-          },
-          {
-            "group": "Workflow Guide",
-            "pages": [
-              "core/guides/new-project",
-              "core/guides/phase-lifecycle",
-              "core/guides/code-review",
-              "core/guides/autonomous-mode",
-              "core/guides/cross-ai-review"
-            ]
-          },
-          {
-            "group": "Configuration",
-            "pages": [
-              "core/configuration/settings",
-              "core/configuration/model-profiles",
-              "core/configuration/git-branching",
-              "core/configuration/integrations"
-            ]
-          },
-          {
-            "group": "Command Reference",
-            "pages": [
-              "core/commands/workflow-commands",
-              "core/commands/project-commands",
-              "core/commands/quality-commands",
-              "core/commands/context-commands",
-              "core/commands/manage-commands"
-            ]
-          }
-        ]
+        "groups": { "$ref": "./core/navigation.json" }
       },
       {
         "tab": "GSD Pi",

@@ -1,0 +1,78 @@
+[
+  {
+    "source": "/core/installation",
+    "destination": "/core/how-to/install-on-your-runtime"
+  },
+  {
+    "source": "/core/concepts/workflow",
+    "destination": "/core/explanation/the-phase-loop"
+  },
+  {
+    "source": "/core/concepts/planning-artifacts",
+    "destination": "/core/reference/planning-artifacts"
+  },
+  {
+    "source": "/core/concepts/agents",
+    "destination": "/core/reference/agents"
+  },
+  {
+    "source": "/core/concepts/context-management",
+    "destination": "/core/explanation/context-engineering"
+  },
+  {
+    "source": "/core/guides/new-project",
+    "destination": "/core/tutorials/your-first-project"
+  },
+  {
+    "source": "/core/guides/phase-lifecycle",
+    "destination": "/core/explanation/the-phase-loop"
+  },
+  {
+    "source": "/core/guides/code-review",
+    "destination": "/core/reference/commands"
+  },
+  {
+    "source": "/core/guides/autonomous-mode",
+    "destination": "/core/how-to/run-phases-autonomously"
+  },
+  {
+    "source": "/core/guides/cross-ai-review",
+    "destination": "/core/how-to/set-up-cross-ai-review"
+  },
+  {
+    "source": "/core/configuration/settings",
+    "destination": "/core/reference/configuration"
+  },
+  {
+    "source": "/core/configuration/git-branching",
+    "destination": "/core/reference/configuration"
+  },
+  {
+    "source": "/core/configuration/integrations",
+    "destination": "/core/reference/configuration"
+  },
+  {
+    "source": "/core/configuration/model-profiles",
+    "destination": "/core/how-to/configure-model-profiles"
+  },
+  {
+    "source": "/core/commands/workflow-commands",
+    "destination": "/core/reference/commands"
+  },
+  {
+    "source": "/core/commands/project-commands",
+    "destination": "/core/reference/commands"
+  },
+  {
+    "source": "/core/commands/quality-commands",
+    "destination": "/core/reference/commands"
+  },
+  {
+    "source": "/core/commands/context-commands",
+    "destination": "/core/reference/commands"
+  },
+  {
+    "source": "/core/commands/manage-commands",
+    "destination": "/core/reference/commands"
+  }
+]
