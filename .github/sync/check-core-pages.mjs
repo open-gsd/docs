@@ -13,7 +13,8 @@ import { unified } from 'unified';
 const HAND_WRITTEN = ['core/introduction', 'core/quickstart'];
 const DATA_FILES = ['core/navigation.json', 'core/redirects.json'];
 const MIN_PAGES = 50;
-const MAX_PAGE = 400_000;
+// A written page is longer than its source, which the exporter limits to 400,000.
+const MAX_PAGE = 1_000_000;
 
 // Anything not listed here is refused.
 const NODES = new Set(('root paragraph text heading thematicBreak blockquote list listItem code inlineCode emphasis strong delete '
@@ -28,6 +29,25 @@ const MARKER = /^\/\* Generated from docs\/[A-Za-z0-9._/-]+ in open-gsd\/gsd-cor
 const HEADING_WITH_ID = /^(#{1,6}) (.*) \{#([\p{L}\p{M}\p{N}_-]+)\}[ \t]*$/u;
 
 const parser = unified().use(remarkParse).use(remarkMdx).use(remarkGfm).use(remarkMath);
+
+/**
+ * The text of a line the site rewrites as a heading, or null. It gives the same answer as the site's pattern,
+ * /^(\s*)(#{1,6})\s+(.+?)\s*\{\s*#([^}]+?)\s*\}\s*$/, which takes too long on a long line.
+ */
+function siteHeading(line) {
+  const marks = /^\s*#{1,6}(?=\s)/.exec(line);
+  const rest = line.trimEnd();
+  if (!marks || !rest.endsWith('}')) return null;
+  const closed = rest.lastIndexOf('}', rest.length - 2);
+  // The pattern takes all the space after the "#" marks first, and gives one back only if it must.
+  const start = rest.length - rest.slice(marks[0].length).trimStart().length;
+  const opens = [...rest.matchAll(/\{\s*#/g)].filter((open) => {
+    const hash = open.index + open[0].length - 1;
+    return open.index >= marks[0].length + 2 && hash > closed && hash < rest.length - 2;
+  });
+  const open = opens.find(({ index }) => index > start) ?? opens[0];
+  return open ? rest.slice(start, open.index).trim() : null;
+}
 
 function walk(node, visit, line = 1) {
   const here = node.position?.start.line ?? line;
@@ -70,8 +90,9 @@ function inspect(tree, marker, inserted, report) {
 function checkPage(page) {
   if (page.length > MAX_PAGE) return [[1, `page is over ${MAX_PAGE} characters`]];
   const lineAt = (i) => page.slice(0, i).split('\n').length;
-  const odd = /[\0-\x08\x0B-\x1F\u2028\u2029]/.exec(page);
-  if (odd) return [[lineAt(odd.index), 'control character or line separator']];
+  // Readers split lines differently at these.
+  const odd = /[\0\r\u2028\u2029]/.exec(page);
+  if (odd) return [[lineAt(odd.index), 'NUL, carriage return or line separator']];
 
   const head = /^---\n((?:.*\n)*?)---\n/.exec(page);
   if (!head) return [[1, 'no frontmatter']];
@@ -127,16 +148,21 @@ function checkPage(page) {
   const inserted = new Set();
   lines.forEach((line, i) => {
     const heading = headings[i];
+    const siteText = siteHeading(line);
     let out = [line];
-    if (heading && topHeadings.has(i + 1)) {
+    if (siteText !== null && heading && topHeadings.has(i + 1)) {
       const [, marks, text, id] = heading;
       // The site may read these differently from the parser used here.
       if (/\{\s*#/.test(text) || text.includes('{/*')) problems.push([plainLine(i + 1), 'heading text holds "{#" or "{/*"']);
       if (id.startsWith('__')) problems.push([plainLine(i + 1), 'heading id starts with "__"']);
       inserted.add(tagged.length + 1);
       out = [`<h${marks.length} id="${id}">`, text.trim(), `</h${marks.length}>`];
-    } else if (heading && !code.some(({ start, end }) => start.line <= i + 1 && i + 1 <= end.line)) {
-      problems.push([plainLine(i + 1), 'heading id outside a top-level heading']);
+    } else if (siteText !== null) {
+      // A rewrite inside a fence stays inside it, unless the text can close the fence.
+      const fenced = code.some(({ start, end }) => start.line <= i + 1 && i + 1 <= end.line);
+      if (!fenced || /^(```|~~~)/.test(siteText)) {
+        problems.push([plainLine(i + 1), 'the site would rewrite this line as a heading']);
+      }
     }
     for (const part of out) {
       tagged.push(part);
@@ -170,6 +196,7 @@ const GOOD = `${HEAD}${NOTE}
 \`\`\`js
 const a = { b: 1 };
 ## not a heading {#x}
+##\u00a0not a heading either {#x}
 \`\`\`
 
 <Note>
@@ -192,6 +219,11 @@ const BAD = [
   ['[a](javascript:alert)', 'address scheme in link'],
   ['<a href="java&#115;cript:alert">b</a>', 'address scheme in href'],
   ['## [a]: javascript:alert {#b}', 'in the heading form: address scheme'],
+  // The site rewrites these inside a code span, which then ends early.
+  ['x `\n##\u00a0<script></script> {#a}\n`', 'the site would rewrite'],
+  ['x `\n##\u3000{alert(1)} {#a}\n`', 'the site would rewrite'],
+  ['x `\n ## y \\{#a}\n`', 'the site would rewrite'],
+  ['```\n## ``` {#x}\n```', 'the site would rewrite'],
 ].map(([added, reason]) => [`${GOOD}\n${added}\n`, reason]);
 BAD.push([GOOD.replace('title: "T"', 'title: "T"\nicon: "x"'), 'frontmatter']);
 

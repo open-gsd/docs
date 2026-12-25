@@ -19,7 +19,6 @@ jobs:
     permissions:
       contents: read
     outputs:
-      base: ${{ steps.commits.outputs.base }}
       release: ${{ steps.commits.outputs.release }}
       changed: ${{ steps.patch.outputs.changed }}
     steps:
@@ -37,16 +36,13 @@ jobs:
           path: release
           persist-credentials: false
 
-      # Recorded before any gsd-core code runs.
       - id: commits
         run: |
           set -euo pipefail
-          base=$(git -C site rev-parse HEAD)
           release=$(git -C release rev-parse HEAD)
           exporter=next
           if [ -f release/scripts/export-docs-site.cjs ]; then exporter=release; fi
           {
-            echo "base=$base"
             echo "release=$release"
             echo "exporter=$exporter"
           } >> "$GITHUB_OUTPUT"
@@ -63,6 +59,14 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+
+      # A generated page edited by hand would make the exporter refuse; remove them all, it writes them again.
+      - name: Remove the generated pages
+        run: |
+          set -euo pipefail
+          cd site
+          { git grep -lzF -e 'in open-gsd/gsd-core. Edit it there. */}' -- 'core/*.mdx' || [ "$?" = 1 ]; } |
+            xargs -0 -r git rm -q --
 
       - name: Export
         env:
@@ -104,10 +108,13 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      base: ${{ steps.inputs.outputs.base }}
+      patch: ${{ steps.inputs.outputs.patch }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ needs.export.outputs.base }}
+          ref: main
           path: site
           persist-credentials: false
 
@@ -121,9 +128,20 @@ jobs:
           name: core-patch
           path: ${{ runner.temp }}/patch
 
+      # What publish must find again, recorded before any package is installed.
+      - id: inputs
+        run: |
+          set -euo pipefail
+          base=$(git -C site rev-parse HEAD)
+          patch=$(sha256sum "$RUNNER_TEMP/patch/core.patch" | cut -d ' ' -f 1)
+          {
+            echo "base=$base"
+            echo "patch=$patch"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Check the pages
         env:
-          BASE: ${{ needs.export.outputs.base }}
+          BASE: ${{ steps.inputs.outputs.base }}
         run: |
           set -euo pipefail
           # The checker is taken from the base commit, so the patch cannot replace it.
@@ -141,7 +159,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ needs.export.outputs.base }}
+          ref: main
           path: site
           persist-credentials: false
 
@@ -152,10 +170,25 @@ jobs:
 
       - name: Commit
         env:
+          BASE: ${{ needs.check.outputs.base }}
+          PATCH: ${{ needs.check.outputs.patch }}
           RELEASE: ${{ needs.export.outputs.release }}
         run: |
           set -euo pipefail
           cd site
+          if [[ ! "$RELEASE" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'refused: the release commit id is not 40 hex digits'
+            exit 1
+          fi
+          head=$(git rev-parse HEAD)
+          if [ "$head" != "$BASE" ]; then
+            echo "refused: main is at $head, but the pages were checked on $BASE; the next run repeats the sync"
+            exit 1
+          fi
+          if ! printf '%s  %s\n' "$PATCH" "$RUNNER_TEMP/patch/core.patch" | sha256sum -c - >/dev/null; then
+            echo 'refused: the patch is not the one that was checked'
+            exit 1
+          fi
           git apply --index --whitespace=nowarn "$RUNNER_TEMP/patch/core.patch"
           git diff --cached --raw -z --no-renames > "$RUNNER_TEMP/changes"
           refused=0
